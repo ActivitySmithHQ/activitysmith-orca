@@ -1,0 +1,28 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "declarative",
+  "id": "activitysmith",
+  "name": "ActivitySmith",
+  "version": "1.0.0",
+  "description": "AI agents and scripts reporting back to your iPhone with Push Notifications and Live Activities.",
+  "author": {
+    "name": "ActivitySmith",
+    "url": "https://activitysmith.com"
+  },
+  "repository": "https://github.com/ActivitySmithHQ/activitysmith-orca",
+  "license": "MIT",
+  "homepage": "https://activitysmith.com/integrations/mcp-server",
+  "icon": "assets/icon.png",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "contributes": {
+    "mcpServers": [
+      {
+        "name": "activitysmith",
+        "url": "https://mcp.activitysmith.com/mcp"
+      }
+    ]
+  }
+}
