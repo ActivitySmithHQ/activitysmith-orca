@@ -5,20 +5,43 @@
   "id": "activitysmith",
   "name": "ActivitySmith",
   "version": "1.0.0",
-  "description": "AI agents and scripts reporting back to your iPhone with Push Notifications and Live Activities. Get a Push Notification when an Orca agent finishes or waits for you.",
+  "description": "AI agents and scripts reporting back to your iPhone with Push Notifications and Live Activities. Get a Push Notification when an Orca agent finishes or waits for you, and see your agents in a Live Activity.",
   "author": {
     "name": "ActivitySmith",
     "url": "https://activitysmith.com"
   },
   "repository": "https://github.com/ActivitySmithHQ/activitysmith-orca",
   "license": "MIT",
-  "homepage": "https://activitysmith.com/integrations/mcp-server",
+  "homepage": "https://activitysmith.com/?utm_source=orca&utm_medium=plugin",
   "icon": "assets/icon.png",
   "engines": {
     "orca": ">=1.4.276"
   },
-  "main": "worker.mjs",
+  "main": "worker/main.mjs",
+  "screenshots": [
+    {
+      "path": "assets/screenshot-lock-screen.png",
+      "alt": "iPhone Lock Screen with Live Activities for Orca agents and a billing migration, and a Push Notification: Claude is waiting for you."
+    }
+  ],
   "contributes": {
+    "panels": [
+      {
+        "id": "activitysmith",
+        "title": "ActivitySmith",
+        "icon": "bell",
+        "entry": "panel/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "agents",
+        "text": "ActivitySmith",
+        "icon": "bell",
+        "tooltip": "ActivitySmith"
+      }
+    ],
     "events": [
       {
         "on": "agent.status.changed"
@@ -26,24 +49,24 @@
     ],
     "settings": [
       {
-        "key": "apiKey",
-        "title": "API key",
-        "description": "Create an API key at activitysmith.com/app/api-keys. Orca sends a Push Notification with it when an agent finishes or waits for you.",
-        "type": "string",
-        "placeholder": "ask_..."
-      },
-      {
         "key": "notifyWhenWaiting",
-        "title": "Notify when an agent waits for you",
+        "title": "Push Notification when an agent waits for you",
         "type": "boolean",
         "default": true
       },
       {
         "key": "notifyWhenDone",
-        "title": "Notify when an agent finishes",
+        "title": "Push Notification when an agent finishes",
         "description": "Runs shorter than 15 seconds are skipped.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "liveActivity",
+        "title": "Live Activity of your agents",
+        "description": "Keeps one Live Activity on your Lock Screen with how many agents are working, need you, or finished.",
+        "type": "boolean",
+        "default": false
       }
     ],
     "mcpServers": [
@@ -62,6 +85,13 @@
     },
     {
       "kind": "settings:own"
+    },
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "storage:own"
     }
-  ]
+  ],
+  "pluginApi": 1
 }

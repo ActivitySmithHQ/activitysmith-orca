@@ -1,14 +1,82 @@
-// Sends a Push Notification through ActivitySmith when an agent in Orca needs you or finishes.
+// Sends a Push Notification through ActivitySmith when an agent in Orca needs you or finishes, keeps
+// an optional Live Activity of your agents, shows them in the status bar, and answers the
+// ActivitySmith panel: sign in, sign out, a test Push Notification.
 
-const API_URL = "https://activitysmith.com/api/push-notification";
+import { createAgentsLiveActivity } from "./agentsLiveActivity.mjs";
+import { API_BASE, SignedOutError, createAuth } from "./auth.mjs";
+
 // Short runs finish while you are still watching; only longer ones are worth a notification.
 const MIN_WORK_MS = 15_000;
 const NEEDS_YOU = new Set(["waiting", "blocked"]);
+const RECENT_KEY = "recentAlerts";
+const RECENT_LIMIT = 8;
+
+let liveActivity = null;
 
 /** @param {import('orca/worker').OrcaWorkerApi} orca */
-export default function activate(orca) {
+export default async function activate(orca) {
+  const auth = createAuth(orca);
+  liveActivity = createAgentsLiveActivity(orca, auth);
   // paneKey -> { state, workingSince }
   const panes = new Map();
+
+  const updateStatusBar = async () => {
+    let working = 0;
+    let waiting = 0;
+    for (const pane of panes.values()) {
+      if (pane.state === "working") working += 1;
+      else if (NEEDS_YOU.has(pane.state)) waiting += 1;
+    }
+    const { signedIn } = await auth.status();
+    const parts = [working && `${working} working`, waiting && `${waiting} need${waiting === 1 ? "s" : ""} you`].filter(Boolean);
+    await orca.host
+      .call("statusBar.update", {
+        id: "agents",
+        text: signedIn ? (parts.length ? parts.join(" · ") : "ActivitySmith") : "ActivitySmith: sign in",
+        tone: !signedIn || waiting ? "warning" : "neutral",
+        tooltip: signedIn
+          ? "ActivitySmith sends a Push Notification when an agent finishes or waits for you."
+          : "Sign in from the ActivitySmith panel to get Push Notifications.",
+      })
+      .catch(() => undefined);
+  };
+
+  const sendAndRemember = async (notification) => {
+    const result = await send(auth, notification);
+    const recent = (await orca.storage.get(RECENT_KEY).catch(() => null)) ?? [];
+    const list = Array.isArray(recent) ? recent : [];
+    await orca.storage
+      .set(RECENT_KEY, [{ title: notification.title, message: notification.message, at: Date.now() }, ...list].slice(0, RECENT_LIMIT))
+      .catch(() => undefined);
+    return result;
+  };
+
+  orca.panels.handle("auth.status", () => auth.status());
+  orca.panels.handle("auth.start", () => auth.start());
+  orca.panels.handle("auth.cancel", () => {
+    auth.cancel();
+    return null;
+  });
+  orca.panels.handle("auth.signOut", async () => {
+    await liveActivity.stop();
+    await auth.signOut();
+    return null;
+  });
+  orca.panels.handle("test.send", async () => {
+    const result = await sendAndRemember({
+      title: "ActivitySmith is connected",
+      message: "You'll get a Push Notification when an Orca agent finishes or waits for you.",
+    });
+    return { devices: result?.devices_notified ?? null };
+  });
+
+  orca.settings.onDidChange(({ key }) => {
+    if (key === "liveActivity") void liveActivity.onSettingChanged();
+  });
+  orca.panels.handle("statusBar.refresh", async () => {
+    await updateStatusBar();
+    return null;
+  });
 
   orca.events.on("agent.status.changed", async (event) => {
     const previous = panes.get(event.paneKey);
@@ -19,24 +87,40 @@ export default function activate(orca) {
     // Only a change of state is news; Orca repeats the current state now and then.
     if (previous?.state === event.state) return;
 
-    const notification = await describe(orca, event, workingSince);
+    const info = await agentInfo(orca, event);
+    const task = cleanTitle(event.title) || cleanTitle(info.title);
+    void updateStatusBar();
+    void liveActivity.onAgent(event, { name: info.name, task }).catch((error) => orca.log(`ActivitySmith: ${String(error)}`));
+
+    const notification = await describe(orca, event, workingSince, info, task);
     if (!notification) return;
 
     try {
-      await send(orca, notification);
+      await sendAndRemember(notification);
     } catch (error) {
-      orca.log(`ActivitySmith: ${error instanceof Error ? error.message : String(error)}`);
+      orca.log(
+        error instanceof SignedOutError
+          ? "ActivitySmith: sign in from the ActivitySmith panel to get Push Notifications."
+          : `ActivitySmith: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   });
+
+  await updateStatusBar();
+  void liveActivity.cleanUp();
 }
 
-async function describe(orca, event, workingSince) {
+// Ends the agents Live Activity when Orca quits or the plugin is turned off, so it never shows a
+// stale state.
+export async function deactivate() {
+  await liveActivity?.stop();
+}
+
+async function describe(orca, event, workingSince, info, task) {
   const notifyWhenDone = await setting(orca, "notifyWhenDone", true);
   const notifyWhenWaiting = await setting(orca, "notifyWhenWaiting", true);
-  const info = await agentInfo(orca, event);
   const agent = info.name;
   const workspace = await workspaceName(orca, event);
-  const task = cleanTitle(event.title) || cleanTitle(info.title);
 
   if (NEEDS_YOU.has(event.state)) {
     if (!notifyWhenWaiting) return null;
@@ -59,25 +143,32 @@ async function describe(orca, event, workingSince) {
   return null;
 }
 
-async function send(orca, notification) {
-  const apiKey = String((await setting(orca, "apiKey", "")) ?? "").trim();
-  if (!apiKey) {
-    orca.log("ActivitySmith: add your API key in Settings → Plugins → ActivitySmith to get Push Notifications.");
-    return;
-  }
-  const response = await fetch(API_URL, {
+async function send(auth, notification) {
+  const token = await auth.accessToken();
+  const response = await fetch(`${API_BASE}/push-notification`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
       // Names Orca as the sender, so the notification shows Orca's icon.
       "X-ActivitySmith-Agent": "orca",
     },
     body: JSON.stringify({ title: notification.title, message: notification.message }),
   });
+  const body = await response.text().catch(() => "");
   if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`Push Notification failed with HTTP ${response.status} ${body.slice(0, 200)}`);
+    let detail = body.slice(0, 200);
+    try {
+      detail = JSON.parse(body)?.error?.message ?? JSON.parse(body)?.message ?? detail;
+    } catch {
+      // Keep the raw text.
+    }
+    throw new Error(`Push Notification failed (${response.status}): ${detail}`);
+  }
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
   }
 }
 
