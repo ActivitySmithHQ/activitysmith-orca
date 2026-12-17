@@ -1,11 +1,11 @@
 {
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
-  "execution": "declarative",
+  "execution": "trusted-worker",
   "id": "activitysmith",
   "name": "ActivitySmith",
   "version": "1.0.0",
-  "description": "AI agents and scripts reporting back to your iPhone with Push Notifications and Live Activities.",
+  "description": "AI agents and scripts reporting back to your iPhone with Push Notifications and Live Activities. Get a Push Notification when an Orca agent finishes or waits for you.",
   "author": {
     "name": "ActivitySmith",
     "url": "https://activitysmith.com"
@@ -17,12 +17,51 @@
   "engines": {
     "orca": ">=1.4.276"
   },
+  "main": "worker.mjs",
   "contributes": {
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "apiKey",
+        "title": "API key",
+        "description": "Create an API key at activitysmith.com/app/api-keys. Orca sends a Push Notification with it when an agent finishes or waits for you.",
+        "type": "string",
+        "placeholder": "ask_..."
+      },
+      {
+        "key": "notifyWhenWaiting",
+        "title": "Notify when an agent waits for you",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyWhenDone",
+        "title": "Notify when an agent finishes",
+        "description": "Runs shorter than 15 seconds are skipped.",
+        "type": "boolean",
+        "default": true
+      }
+    ],
     "mcpServers": [
       {
         "name": "activitysmith",
         "url": "https://mcp.activitysmith.com/mcp"
       }
     ]
-  }
+  },
+  "capabilities": [
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
 }
