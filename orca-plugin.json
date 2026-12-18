@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "activitysmith",
   "name": "ActivitySmith",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "AI agents and scripts reporting back to your iPhone with Push Notifications and Live Activities. Get a Push Notification when an Orca agent finishes or waits for you, and see your agents in a Live Activity.",
   "author": {
     "name": "ActivitySmith",
@@ -18,6 +18,10 @@
     "orca": ">=1.4.276"
   },
   "main": "worker/main.mjs",
+  "cover": {
+    "path": "assets/cover-logo.jpg",
+    "alt": "ActivitySmith logo next to an iPhone Lock Screen with an Orca agents Live Activity, a billing migration, and a Push Notification."
+  },
   "screenshots": [
     {
       "path": "assets/screenshot-lock-screen.png",
