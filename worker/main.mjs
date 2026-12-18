@@ -10,6 +10,10 @@ const MIN_WORK_MS = 15_000;
 const NEEDS_YOU = new Set(["waiting", "blocked"]);
 const RECENT_KEY = "recentAlerts";
 const RECENT_LIMIT = 8;
+// A new agent can report its first status before Orca lists it, so the lookup tries again.
+const LOOKUP_RETRY_MS = [250, 750];
+// How far apart the event's time and the listed start time of the same status may be.
+const SAME_STATUS_MS = 1000;
 
 let liveActivity = null;
 
@@ -19,6 +23,10 @@ export default async function activate(orca) {
   liveActivity = createAgentsLiveActivity(orca, auth);
   // paneKey -> { state, workingSince }
   const panes = new Map();
+  // paneKey -> the agent's name, for when a later lookup finds nothing.
+  const names = new Map();
+  // paneKey -> the last lookup, so a slow one never lets a newer status overtake it.
+  const lookups = new Map();
 
   const updateStatusBar = async () => {
     let working = 0;
@@ -78,6 +86,15 @@ export default async function activate(orca) {
     return null;
   });
 
+  const identify = async (event) => {
+    const found = await agentInfo(orca, event);
+    if (found) names.set(event.paneKey, found.name);
+    const name = names.get(event.paneKey) ?? "Your agent";
+    const task = cleanTitle(event.title) || cleanTitle(found?.title);
+    void liveActivity.onAgent(event, { name, task }).catch((error) => orca.log(`ActivitySmith: ${String(error)}`));
+    return { name, task };
+  };
+
   orca.events.on("agent.status.changed", async (event) => {
     const previous = panes.get(event.paneKey);
     const workingSince =
@@ -87,12 +104,13 @@ export default async function activate(orca) {
     // Only a change of state is news; Orca repeats the current state now and then.
     if (previous?.state === event.state) return;
 
-    const info = await agentInfo(orca, event);
-    const task = cleanTitle(event.title) || cleanTitle(info.title);
     void updateStatusBar();
-    void liveActivity.onAgent(event, { name: info.name, task }).catch((error) => orca.log(`ActivitySmith: ${String(error)}`));
+    const lookup = (lookups.get(event.paneKey) ?? Promise.resolve()).then(() => identify(event));
+    lookups.set(event.paneKey, lookup);
+    const { name, task } = await lookup;
+    if (lookups.get(event.paneKey) === lookup) lookups.delete(event.paneKey);
 
-    const notification = await describe(orca, event, workingSince, info, task);
+    const notification = await describe(orca, event, workingSince, name, task);
     if (!notification) return;
 
     try {
@@ -116,10 +134,9 @@ export async function deactivate() {
   await liveActivity?.stop();
 }
 
-async function describe(orca, event, workingSince, info, task) {
+async function describe(orca, event, workingSince, agent, task) {
   const notifyWhenDone = await setting(orca, "notifyWhenDone", true);
   const notifyWhenWaiting = await setting(orca, "notifyWhenWaiting", true);
-  const agent = info.name;
   const workspace = await workspaceName(orca, event);
 
   if (NEEDS_YOU.has(event.state)) {
@@ -194,18 +211,37 @@ const AGENT_NAMES = {
   pi: "Pi",
 };
 
-// The agent's kind and task title, from Orca's list of agents in that workspace.
+// The agent's name and task title, from Orca's list of agents in that workspace, or null.
 async function agentInfo(orca, event) {
-  try {
-    const { agents } = await orca.host.call("agents.list", event.workspaceListId ? { workspaceId: event.workspaceListId } : {});
-    const match =
-      agents.find((agent) => event.sessionId && agent.sessionId === event.sessionId) ??
-      agents.find((agent) => event.terminalId && agent.terminalId === event.terminalId);
-    const kind = match?.agent ?? "";
-    return { name: AGENT_NAMES[kind] ?? (kind ? kind[0].toUpperCase() + kind.slice(1) : "Your agent"), title: match?.title ?? match?.task ?? null };
-  } catch {
-    return { name: "Your agent", title: null };
+  for (const delay of [0, ...LOOKUP_RETRY_MS]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const { agents } = await orca.host.call("agents.list", event.workspaceListId ? { workspaceId: event.workspaceListId } : {});
+      const match = findAgent(agents, event);
+      if (match?.agent) {
+        const kind = match.agent;
+        return { name: AGENT_NAMES[kind] ?? kind[0].toUpperCase() + kind.slice(1), title: match.title ?? match.task?.title ?? null };
+      }
+    } catch {
+      // Try again, then go without a name.
+    }
   }
+  return null;
+}
+
+// A new chat has no terminal and no session id yet, so it is found by its status and when that
+// status started. Two different agents that fit equally well are not guessed between.
+function findAgent(agents, event) {
+  const known =
+    agents.find((agent) => event.sessionId && agent.sessionId === event.sessionId) ??
+    agents.find((agent) => event.terminalId && agent.terminalId === event.terminalId);
+  if (known) return known;
+  const distance = (agent) => Math.abs(agent.stateStartedAt - event.receivedAt);
+  const [first, second] = agents
+    .filter((agent) => agent.state === event.state && distance(agent) <= SAME_STATUS_MS)
+    .sort((a, b) => distance(a) - distance(b));
+  if (second && distance(second) === distance(first) && second.agent !== first.agent) return undefined;
+  return first;
 }
 
 async function workspaceName(orca, event) {

@@ -102,6 +102,7 @@ export function createAgentsLiveActivity(orca, auth) {
   };
 
   const end = async () => {
+    if (endTimer) clearTimeout(endTimer);
     endTimer = null;
     if (updateTimer) {
       clearTimeout(updateTimer);
