@@ -55,9 +55,17 @@ Ask for my approval before you deploy.
 
 If you already added ActivitySmith to an agent yourself, for example in Claude Code or Codex, that agent keeps using your own setup.
 
-## What the plugin sends
+## What it can access
 
-For each alert, the plugin sends the agent's name, the task title, the workspace name, and how long the run took to ActivitySmith. It sends nothing else from your projects or terminals. Orca keeps your sign-in in the plugin's encrypted secrets. Click **Sign out** in the panel to remove it.
+When you install the plugin, Orca asks you to approve **Full access**. Orca asks this for every plugin that runs in the background. ActivitySmith runs in the background so alerts reach you when its panel is closed. Here is what it does with that access:
+
+- **Your agents.** It reads their names, status, and task titles to write your alerts.
+- **Your workspaces.** It reads workspace names, so an alert can say where the agent is working.
+- **The network.** It sends those details, and how long each run took, to ActivitySmith. It contacts no other service.
+- **Its own storage.** Orca keeps your sign-in encrypted, and the plugin saves your settings and recent alerts. Click **Sign out** in the panel to remove the sign-in.
+- **The MCP server.** Agents can use it only after you sign in to it and choose them.
+
+It does not open your files, terminals, or SSH keys, and it does not run other programs. The [source code](worker) is here to check.
 
 ## Links
 
